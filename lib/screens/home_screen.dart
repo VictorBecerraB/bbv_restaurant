@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/datos_demo.dart';
 import '../models/mesa.dart';
 import '../models/usuario.dart';
+import '../services/store_scope.dart';
 import '../theme/app_theme.dart';
 import '../widgets/mesa_card.dart';
 import '../widgets/stat_card.dart';
@@ -23,11 +24,6 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
   String? _zona; // null = todas
-
-  List<Mesa> get _mesasFiltradas =>
-      _zona == null ? mesasDemo : mesasDemo.where((m) => m.zona == _zona).toList();
-
-  int _contar(EstadoMesa estado) => mesasDemo.where((m) => m.estado == estado).length;
 
   void _proximamente(String funcion) {
     ScaffoldMessenger.of(context)
@@ -187,16 +183,20 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildMesas(TextTheme texto) {
+    final todas = StoreScope.of(context).mesas;
+    final mesas = _zona == null ? todas : todas.where((m) => m.zona == _zona).toList();
+    int contar(EstadoMesa estado) => todas.where((m) => m.estado == estado).length;
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 100),
       children: [
         Row(
           children: [
-            StatCard(titulo: 'Libres', valor: _contar(EstadoMesa.libre), color: AppColors.libre, icono: Icons.check_circle_outline),
+            StatCard(titulo: 'Libres', valor: contar(EstadoMesa.libre), color: AppColors.libre, icono: Icons.check_circle_outline),
             const SizedBox(width: 10),
-            StatCard(titulo: 'Ocupadas', valor: _contar(EstadoMesa.ocupada), color: AppColors.ocupada, icono: Icons.restaurant),
+            StatCard(titulo: 'Ocupadas', valor: contar(EstadoMesa.ocupada), color: AppColors.ocupada, icono: Icons.restaurant),
             const SizedBox(width: 10),
-            StatCard(titulo: 'Por cobrar', valor: _contar(EstadoMesa.porCobrar), color: AppColors.porCobrar, icono: Icons.payments_outlined),
+            StatCard(titulo: 'Por cobrar', valor: contar(EstadoMesa.porCobrar), color: AppColors.porCobrar, icono: Icons.payments_outlined),
           ],
         ),
         const SizedBox(height: 24),
@@ -223,7 +223,7 @@ class _HomeScreenState extends State<HomeScreen> {
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          itemCount: _mesasFiltradas.length,
+          itemCount: mesas.length,
           gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
             maxCrossAxisExtent: 180,
             mainAxisSpacing: 12,
@@ -231,7 +231,7 @@ class _HomeScreenState extends State<HomeScreen> {
             childAspectRatio: 0.82,
           ),
           itemBuilder: (_, i) {
-            final mesa = _mesasFiltradas[i];
+            final mesa = mesas[i];
             return MesaCard(mesa: mesa, onTap: () => _verMesa(mesa));
           },
         ),

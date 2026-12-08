@@ -39,6 +39,9 @@ class Mesa {
   final double? total;
   final String? mesero;
 
+  /// Orden activa de la mesa (null si está libre).
+  final int? ordenId;
+
   const Mesa({
     required this.numero,
     required this.zona,
@@ -48,5 +51,6 @@ class Mesa {
     this.minutos,
     this.total,
     this.mesero,
+    this.ordenId,
   });
 }
