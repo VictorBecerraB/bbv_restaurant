@@ -19,10 +19,10 @@ class OrdenDetalleScreen extends StatelessWidget {
 
   bool get _puedeEditar => usuario.rol == Rol.mesero || usuario.rol == Rol.gerente;
 
-  void _ejecutar(BuildContext context, VoidCallback accion, {String? exito}) {
+  Future<void> _ejecutar(BuildContext context, Future<void> Function() accion, {String? exito}) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      accion();
+      await accion();
       if (exito != null) {
         messenger
           ..hideCurrentSnackBar()
@@ -42,7 +42,7 @@ class OrdenDetalleScreen extends StatelessWidget {
       builder: (_) => _MotivoDialog(platillo: item.platillo.nombre),
     );
     if (motivo == null || !context.mounted) return;
-    _ejecutar(context, () => store.cancelarItem(orden.id, item.id, motivo), exito: 'Platillo cancelado');
+    await _ejecutar(context, () => store.cancelarItem(orden.id, item.id, motivo), exito: 'Platillo cancelado');
   }
 
   @override

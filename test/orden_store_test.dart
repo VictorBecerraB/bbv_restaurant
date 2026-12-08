@@ -21,7 +21,7 @@ void main() {
   setUp(() => store = OrdenStore());
 
   group('Mesas', () {
-    test('el estado de las mesas sale de las órdenes sembradas', () {
+    test('el estado de las mesas sale de las órdenes sembradas', () async {
       final mesas = store.mesas;
       expect(mesas.where((m) => m.estado == EstadoMesa.libre).length, 6);
       expect(mesas.where((m) => m.estado == EstadoMesa.ocupada).length, 4);
@@ -30,8 +30,8 @@ void main() {
   });
 
   group('Mesero', () {
-    test('crear orden ocupa la mesa y calcula el subtotal', () {
-      final orden = store.crearOrden(
+    test('crear orden ocupa la mesa y calcula el subtotal', () async {
+      final orden = await store.crearOrden(
         mesa: 1,
         comensales: 2,
         mesero: luis,
@@ -42,50 +42,50 @@ void main() {
       expect(store.mesas.firstWhere((m) => m.numero == 1).estado, EstadoMesa.ocupada);
     });
 
-    test('no permite abrir una mesa que ya está ocupada (409)', () {
-      expect(
-        () => store.crearOrden(mesa: 2, comensales: 2, mesero: luis, lineas: [linea(12, 1)]),
+    test('no permite abrir una mesa que ya está ocupada (409)', () async {
+      await expectLater(
+        store.crearOrden(mesa: 2, comensales: 2, mesero: luis, lineas: [linea(12, 1)]),
         throwsA(isA<ReglaNegocioException>()),
       );
     });
 
-    test('no permite una orden vacía ni platillos agotados', () {
-      expect(
-        () => store.crearOrden(mesa: 1, comensales: 2, mesero: luis, lineas: []),
+    test('no permite una orden vacía ni platillos agotados', () async {
+      await expectLater(
+        store.crearOrden(mesa: 1, comensales: 2, mesero: luis, lineas: []),
         throwsA(isA<ReglaNegocioException>()),
       );
-      store.setDisponible(12, false);
-      expect(
-        () => store.crearOrden(mesa: 1, comensales: 2, mesero: luis, lineas: [linea(12, 1)]),
+      await store.setDisponible(12, false);
+      await expectLater(
+        store.crearOrden(mesa: 1, comensales: 2, mesero: luis, lineas: [linea(12, 1)]),
         throwsA(isA<ReglaNegocioException>()),
       );
     });
 
-    test('agregar platillos a una orden abierta sube el subtotal', () {
+    test('agregar platillos a una orden abierta sube el subtotal', () async {
       final orden = store.ordenActivaDeMesa(5)!;
       final antes = orden.subtotal;
-      store.agregarItems(orden.id, [linea(12, 2)]);
+      await store.agregarItems(orden.id, [linea(12, 2)]);
       expect(orden.subtotal, antes + 44);
     });
 
-    test('cancelar un platillo exige motivo y baja el subtotal', () {
+    test('cancelar un platillo exige motivo y baja el subtotal', () async {
       final orden = store.ordenActivaDeMesa(7)!;
       final item = orden.items.first;
-      expect(() => store.cancelarItem(orden.id, item.id, '  '), throwsA(isA<ReglaNegocioException>()));
+      await expectLater(store.cancelarItem(orden.id, item.id, '  '), throwsA(isA<ReglaNegocioException>()));
       final antes = orden.subtotal;
-      store.cancelarItem(orden.id, item.id, 'El cliente se arrepintió');
+      await store.cancelarItem(orden.id, item.id, 'El cliente se arrepintió');
       expect(item.estado, EstadoItem.cancelado);
       expect(orden.subtotal, antes - item.cantidad * item.precioUnitario);
     });
 
-    test('si se cancelan todos los platillos la orden se cancela y la mesa se libera', () {
+    test('si se cancelan todos los platillos la orden se cancela y la mesa se libera', () async {
       final orden = store.ordenActivaDeMesa(10)!;
-      store.cancelarItem(orden.id, orden.items.first.id, 'Error de captura');
+      await store.cancelarItem(orden.id, orden.items.first.id, 'Error de captura');
       expect(orden.estado, EstadoOrden.cancelada);
       expect(store.ordenActivaDeMesa(10), isNull);
     });
 
-    test('un cambio de precio del menú no altera una orden abierta', () {
+    test('un cambio de precio del menú no altera una orden abierta', () async {
       final orden = store.ordenActivaDeMesa(5)!;
       final antes = orden.subtotal;
       // El precio se copia al ítem al crear la orden.
@@ -93,75 +93,75 @@ void main() {
       expect(orden.subtotal, antes);
     });
 
-    test('pedir cuenta exige que cocina haya terminado y todo esté entregado', () {
+    test('pedir cuenta exige que cocina haya terminado y todo esté entregado', () async {
       final enCocina = store.ordenActivaDeMesa(7)!;
-      expect(() => store.pedirCuenta(enCocina.id), throwsA(isA<ReglaNegocioException>()));
+      await expectLater(store.pedirCuenta(enCocina.id), throwsA(isA<ReglaNegocioException>()));
 
       final entregada = store.ordenActivaDeMesa(5)!;
-      store.pedirCuenta(entregada.id);
+      await store.pedirCuenta(entregada.id);
       expect(entregada.estado, EstadoOrden.porCobrar);
       expect(store.mesas.firstWhere((m) => m.numero == 5).estado, EstadoMesa.porCobrar);
     });
 
-    test('reabrir una cuenta la regresa a ocupada', () {
+    test('reabrir una cuenta la regresa a ocupada', () async {
       final orden = store.ordenActivaDeMesa(4)!;
-      store.reabrirOrden(orden.id);
+      await store.reabrirOrden(orden.id);
       expect(orden.estado, EstadoOrden.abierta);
     });
   });
 
   group('Cocina', () {
-    test('los platillos avanzan pendiente → preparando → listo → entregado', () {
-      final orden = store.crearOrden(mesa: 1, comensales: 1, mesero: luis, lineas: [linea(12, 1)]);
+    test('los platillos avanzan pendiente → preparando → listo → entregado', () async {
+      final orden = await store.crearOrden(mesa: 1, comensales: 1, mesero: luis, lineas: [linea(12, 1)]);
       final item = orden.items.single;
 
-      expect(() => store.cambiarEstadoItem(orden.id, item.id, EstadoItem.listo),
+      await expectLater(store.cambiarEstadoItem(orden.id, item.id, EstadoItem.listo),
           throwsA(isA<ReglaNegocioException>()));
-      store.cambiarEstadoItem(orden.id, item.id, EstadoItem.preparando);
-      store.cambiarEstadoItem(orden.id, item.id, EstadoItem.listo);
-      store.cambiarEstadoItem(orden.id, item.id, EstadoItem.entregado);
+      await store.cambiarEstadoItem(orden.id, item.id, EstadoItem.preparando);
+      await store.cambiarEstadoItem(orden.id, item.id, EstadoItem.listo);
+      await store.cambiarEstadoItem(orden.id, item.id, EstadoItem.entregado);
       expect(item.estado, EstadoItem.entregado);
     });
 
-    test('cuando un platillo queda listo se avisa al mesero', () {
-      final orden = store.crearOrden(mesa: 1, comensales: 1, mesero: luis, lineas: [linea(12, 1)]);
+    test('cuando un platillo queda listo se avisa al mesero', () async {
+      final orden = await store.crearOrden(mesa: 1, comensales: 1, mesero: luis, lineas: [linea(12, 1)]);
       final antes = store.noLeidas(luis);
-      store.cambiarEstadoItem(orden.id, orden.items.single.id, EstadoItem.preparando);
-      store.cambiarEstadoItem(orden.id, orden.items.single.id, EstadoItem.listo);
+      await store.cambiarEstadoItem(orden.id, orden.items.single.id, EstadoItem.preparando);
+      await store.cambiarEstadoItem(orden.id, orden.items.single.id, EstadoItem.listo);
       expect(store.noLeidas(luis), antes + 1);
       store.marcarLeidas(luis);
       expect(store.noLeidas(luis), 0);
     });
 
-    test('cocina recibe aviso de órdenes nuevas', () {
+    test('cocina recibe aviso de órdenes nuevas', () async {
       final antes = store.noLeidas(carlos);
-      store.crearOrden(mesa: 1, comensales: 1, mesero: luis, lineas: [linea(12, 1)]);
+      await store.crearOrden(mesa: 1, comensales: 1, mesero: luis, lineas: [linea(12, 1)]);
       expect(store.noLeidas(carlos), antes + 1);
     });
 
-    test('la comanda sale de cocina cuando todo se entrega', () {
-      final orden = store.crearOrden(mesa: 1, comensales: 1, mesero: luis, lineas: [linea(12, 1)]);
+    test('la comanda sale de cocina cuando todo se entrega', () async {
+      final orden = await store.crearOrden(mesa: 1, comensales: 1, mesero: luis, lineas: [linea(12, 1)]);
       expect(store.ordenesCocina.contains(orden), isTrue);
       final item = orden.items.single;
-      store.cambiarEstadoItem(orden.id, item.id, EstadoItem.preparando);
-      store.cambiarEstadoItem(orden.id, item.id, EstadoItem.listo);
-      store.entregarListos(orden.id);
+      await store.cambiarEstadoItem(orden.id, item.id, EstadoItem.preparando);
+      await store.cambiarEstadoItem(orden.id, item.id, EstadoItem.listo);
+      await store.entregarListos(orden.id);
       expect(store.ordenesCocina.contains(orden), isFalse);
     });
   });
 
   group('Caja', () {
-    test('descuento y propina cambian el total', () {
+    test('descuento y propina cambian el total', () async {
       final orden = store.ordenActivaDeMesa(4)!;
       final subtotal = orden.subtotal;
-      store.aplicarAjustes(orden.id, descuentoPct: 10, propina: 50);
+      await store.aplicarAjustes(orden.id, descuentoPct: 10, propina: 50);
       expect(orden.total, closeTo(subtotal * 0.9 + 50, 0.01));
     });
 
-    test('el pago en efectivo calcula el cambio y cierra la cuenta', () {
+    test('el pago en efectivo calcula el cambio y cierra la cuenta', () async {
       final orden = store.ordenActivaDeMesa(4)!;
       final total = orden.total;
-      final pago = store.registrarPago(orden.id,
+      final pago = await store.registrarPago(orden.id,
           metodo: MetodoPago.efectivo, monto: total, recibido: total + 100, cajeroId: ana.id);
       expect(pago.cambio, 100);
       expect(orden.estado, EstadoOrden.pagada);
@@ -169,36 +169,36 @@ void main() {
       expect(store.mesas.firstWhere((m) => m.numero == 4).estado, EstadoMesa.libre);
     });
 
-    test('rechaza efectivo insuficiente y montos mayores al saldo', () {
+    test('rechaza efectivo insuficiente y montos mayores al saldo', () async {
       final orden = store.ordenActivaDeMesa(4)!;
-      expect(
-        () => store.registrarPago(orden.id,
+      await expectLater(
+        store.registrarPago(orden.id,
             metodo: MetodoPago.efectivo, monto: orden.total, recibido: 1, cajeroId: ana.id),
         throwsA(isA<ReglaNegocioException>()),
       );
-      expect(
-        () => store.registrarPago(orden.id,
+      await expectLater(
+        store.registrarPago(orden.id,
             metodo: MetodoPago.tarjeta, monto: orden.total + 1, cajeroId: ana.id),
         throwsA(isA<ReglaNegocioException>()),
       );
     });
 
-    test('la cuenta dividida se paga en varios pagos y cierra con el último', () {
+    test('la cuenta dividida se paga en varios pagos y cierra con el último', () async {
       final orden = store.ordenActivaDeMesa(4)!;
       final mitad = redondearMitad(orden.total);
-      store.registrarPago(orden.id, metodo: MetodoPago.tarjeta, monto: mitad, cajeroId: ana.id);
+      await store.registrarPago(orden.id, metodo: MetodoPago.tarjeta, monto: mitad, cajeroId: ana.id);
       expect(orden.estado, EstadoOrden.porCobrar);
-      expect(() => store.aplicarAjustes(orden.id, descuentoPct: 5, propina: 0),
+      await expectLater(store.aplicarAjustes(orden.id, descuentoPct: 5, propina: 0),
           throwsA(isA<ReglaNegocioException>()));
-      store.registrarPago(orden.id, metodo: MetodoPago.transferencia, monto: orden.saldo, cajeroId: ana.id);
+      await store.registrarPago(orden.id, metodo: MetodoPago.transferencia, monto: orden.saldo, cajeroId: ana.id);
       expect(orden.estado, EstadoOrden.pagada);
       expect(orden.pagos.length, 2);
     });
 
-    test('el corte del día suma ventas, propinas y formas de pago', () {
+    test('el corte del día suma ventas, propinas y formas de pago', () async {
       final orden = store.ordenActivaDeMesa(9)!;
-      store.aplicarAjustes(orden.id, descuentoPct: 0, propina: 80);
-      store.registrarPago(orden.id,
+      await store.aplicarAjustes(orden.id, descuentoPct: 0, propina: 80);
+      await store.registrarPago(orden.id,
           metodo: MetodoPago.tarjeta, monto: orden.total, cajeroId: ana.id);
       final corte = store.resumenDelDia();
       expect(corte.ordenes, 1);

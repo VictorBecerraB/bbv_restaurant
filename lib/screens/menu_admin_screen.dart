@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/orden_store.dart';
 import '../services/store_scope.dart';
 import '../theme/app_theme.dart';
 import '../utils/formato.dart';
@@ -39,7 +40,16 @@ class MenuAdminScreen extends StatelessWidget {
                 title: Text(p.nombre),
                 subtitle: Text('${pesos(p.precio)} · ${p.disponible ? 'Disponible' : 'Agotado'}'),
                 value: p.disponible,
-                onChanged: (v) => store.setDisponible(p.id, v),
+                onChanged: (v) async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  try {
+                    await store.setDisponible(p.id, v);
+                  } on ReglaNegocioException catch (e) {
+                    messenger
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(SnackBar(content: Text(e.mensaje), behavior: SnackBarBehavior.floating));
+                  }
+                },
               ),
           ],
         ],

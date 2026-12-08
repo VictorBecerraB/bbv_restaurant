@@ -46,11 +46,12 @@ class _CocinaTabState extends State<CocinaTab> {
     super.dispose();
   }
 
-  void _ejecutar(VoidCallback accion) {
+  Future<void> _ejecutar(Future<void> Function() accion) async {
+    final messenger = ScaffoldMessenger.of(context);
     try {
-      accion();
+      await accion();
     } on ReglaNegocioException catch (e) {
-      ScaffoldMessenger.of(context)
+      messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(e.mensaje), behavior: SnackBarBehavior.floating));
     }

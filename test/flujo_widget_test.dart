@@ -1,4 +1,5 @@
 import 'package:bbv_restaurant/main.dart';
+import 'package:bbv_restaurant/services/orden_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -11,7 +12,7 @@ void pantallaGrande(WidgetTester tester) {
 
 Future<void> iniciarSesion(WidgetTester tester, String usuario, String pin) async {
   pantallaGrande(tester);
-  await tester.pumpWidget(const BBVRestaurantApp());
+  await tester.pumpWidget(BBVRestaurantApp(store: OrdenStore()));
   await tester.enterText(find.byKey(const Key('campo_usuario')), usuario);
   await tester.enterText(find.byKey(const Key('campo_pin')), pin);
   await tester.tap(find.byKey(const Key('boton_login')));

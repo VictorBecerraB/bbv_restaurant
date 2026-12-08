@@ -31,6 +31,7 @@ class _CobroScreenState extends State<CobroScreen> {
   int _restantes = 1; // personas que faltan por pagar
   MetodoPago _metodo = MetodoPago.efectivo;
   bool _iniciado = false;
+  bool _cobrando = false;
 
   @override
   void didChangeDependencies() {
@@ -59,11 +60,11 @@ class _CobroScreenState extends State<CobroScreen> {
       ..showSnackBar(SnackBar(content: Text(mensaje), behavior: SnackBarBehavior.floating));
   }
 
-  void _aplicarAjustes(Orden orden) {
+  Future<void> _aplicarAjustes(Orden orden) async {
     final base = orden.subtotal - orden.subtotal * _descPct / 100;
     final propina = _propPct == -1 ? _propinaOtra : redondear(base * _propPct / 100);
     try {
-      StoreScope.of(context).aplicarAjustes(orden.id, descuentoPct: _descPct, propina: propina);
+      await StoreScope.of(context).aplicarAjustes(orden.id, descuentoPct: _descPct, propina: propina);
     } on ReglaNegocioException catch (e) {
       _aviso(e.mensaje);
     }
@@ -79,7 +80,7 @@ class _CobroScreenState extends State<CobroScreen> {
       _propPct = -1;
       _propinaOtra = monto;
     });
-    _aplicarAjustes(orden);
+    await _aplicarAjustes(orden);
   }
 
   double _montoActual(Orden orden) =>
@@ -93,8 +94,9 @@ class _CobroScreenState extends State<CobroScreen> {
     final monto = _montoActual(orden);
     final recibido = _recibidoNum;
     Pago pago;
+    setState(() => _cobrando = true);
     try {
-      pago = store.registrarPago(
+      pago = await store.registrarPago(
         orden.id,
         metodo: _metodo,
         monto: monto,
@@ -102,21 +104,24 @@ class _CobroScreenState extends State<CobroScreen> {
         recibido: _metodo == MetodoPago.efectivo ? recibido : null,
       );
     } on ReglaNegocioException catch (e) {
+      if (mounted) setState(() => _cobrando = false);
       _aviso(e.mensaje);
       return;
     }
+    // En modo API la orden se reemplaza por la que regresó el servidor.
+    final actual = store.ordenPorId(orden.id) ?? orden;
     _recibido.clear();
     if (_restantes > 1) _restantes--;
-    setState(() {});
+    if (!mounted) return;
+    setState(() => _cobrando = false);
 
-    if (orden.estado == EstadoOrden.pagada) {
-      if (!mounted) return;
-      await showDialog<void>(context: context, builder: (_) => _TicketDialog(orden: orden));
+    if (actual.estado == EstadoOrden.pagada) {
+      await showDialog<void>(context: context, builder: (_) => _TicketDialog(orden: actual));
       navegador.pop();
     } else {
       final cambio = pago.cambio ?? 0;
       final textoCambio = cambio > 0 ? ' · Cambio ${pesos(cambio)}' : '';
-      _aviso('Pago registrado (${pesos(pago.monto)}). Faltan ${pesos(orden.saldo)}$textoCambio');
+      _aviso('Pago registrado (${pesos(pago.monto)}). Faltan ${pesos(actual.saldo)}$textoCambio');
     }
   }
 
@@ -196,7 +201,7 @@ class _CobroScreenState extends State<CobroScreen> {
                 ),
             ],
           ),
-          _Seccion('Propina', null),
+          const _Seccion('Propina', null),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -221,7 +226,7 @@ class _CobroScreenState extends State<CobroScreen> {
               ),
             ],
           ),
-          _Seccion('Dividir cuenta', 'Cada persona paga una parte; la última cubre el resto'),
+          const _Seccion('Dividir cuenta', 'Cada persona paga una parte; la última cubre el resto'),
           Row(
             children: [
               const Expanded(child: Text('Personas que pagan')),
@@ -234,7 +239,7 @@ class _CobroScreenState extends State<CobroScreen> {
               ),
             ],
           ),
-          _Seccion('Forma de pago', null),
+          const _Seccion('Forma de pago', null),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -287,7 +292,7 @@ class _CobroScreenState extends State<CobroScreen> {
           const SizedBox(height: 24),
           FilledButton.icon(
             key: const Key('boton_cobrar'),
-            onPressed: puedeCobrar ? () => _cobrar(orden) : null,
+            onPressed: puedeCobrar && !_cobrando ? () => _cobrar(orden) : null,
             icon: const Icon(Icons.payments),
             label: Text(_restantes > 1 ? 'Cobrar ${pesos(monto)} (1 de $_restantes)' : 'Cobrar ${pesos(monto)}'),
           ),

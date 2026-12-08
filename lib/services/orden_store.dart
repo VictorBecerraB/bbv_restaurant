@@ -1,4 +1,6 @@
-import 'package:flutter/foundation.dart';
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 
 import '../data/datos_demo.dart';
 import '../data/menu_demo.dart';
@@ -7,6 +9,8 @@ import '../models/mesa.dart';
 import '../models/orden.dart';
 import '../models/usuario.dart';
 import '../utils/formato.dart';
+import 'api_client.dart';
+import 'auth_service.dart';
 
 /// Error de regla de negocio (equivale a un 409/400 de la API). El mensaje
 /// está pensado para mostrarse al usuario.
@@ -63,21 +67,45 @@ class ResumenVentas {
   });
 }
 
-/// Fuente única de verdad de la app en esta entrega: mesas, menú, órdenes,
-/// cocina, caja y notificaciones.
+/// Fuente única de verdad de la app: sesión, mesas, menú, órdenes, cocina,
+/// caja y notificaciones.
 ///
-/// Vive en memoria. Cada método público equivale a un endpoint de la API
-/// (ver docs/API.md); al conectar el backend solo cambia el cuerpo de estos
-/// métodos y las pantallas siguen igual.
+/// Funciona en dos modos:
+/// * **API** (con [api]): cada acción llama al backend (ver docs/API.md) y el
+///   estado se vuelve a consultar cada [intervalo] mientras haya sesión. Los
+///   avisos se generan comparando cada consulta con la anterior.
+/// * **Demo** (sin [api]): todo vive en memoria con las mismas reglas que el
+///   backend. Lo usan las pruebas y sirve para enseñar la app sin servidor.
+///
+/// Las pantallas no distinguen el modo: todas las acciones son `Future` y
+/// los errores llegan como [ReglaNegocioException].
 class OrdenStore extends ChangeNotifier {
-  OrdenStore({DateTime Function()? ahora, bool sembrar = true}) : _ahora = ahora ?? DateTime.now {
-    if (sembrar) _sembrarDemo();
+  OrdenStore({
+    DateTime Function()? ahora,
+    bool sembrar = true,
+    this.api,
+    this.intervalo = const Duration(seconds: 3),
+  })  : _ahora = ahora ?? DateTime.now,
+        _auth = AuthService(api: api) {
+    if (sembrar && api == null) _sembrarDemo();
   }
+
+  /// Cliente del backend; `null` en modo demo.
+  final ApiClient? api;
+
+  /// Cada cuánto se consulta la API (en lugar de WebSockets).
+  final Duration intervalo;
+
+  bool get remoto => api != null;
 
   static const Usuario _luis = Usuario(id: 3, nombre: 'Luis Hernández', usuario: 'luis', rol: Rol.mesero);
   static const Usuario _carla = Usuario(id: 5, nombre: 'Carla Méndez', usuario: 'carla', rol: Rol.mesero);
 
   final DateTime Function() _ahora;
+  final AuthService _auth;
+  List<Categoria> _categorias = categoriasDemo;
+  List<Mesa> _mesasBase = mesasDemo;
+  final Map<int, int> _tablaIdPorNumero = {};
   final List<Platillo> _menu = List.of(menuDemo);
   final List<Orden> _ordenes = [];
   final List<Notificacion> _notificaciones = [];
@@ -86,11 +114,59 @@ class OrdenStore extends ChangeNotifier {
   int _sigPago = 1;
   int _sigNotif = 1;
 
+  Usuario? _usuario;
+  Timer? _sondeo;
+  bool _consultando = false;
+  bool _primeraCarga = true;
+  int _cambiosLocales = 0;
+  ResumenVentas? _resumenRemoto;
+  String? _errorConexion;
+
   DateTime get ahora => _ahora();
+
+  /// Usuario con sesión iniciada.
+  Usuario? get usuario => _usuario;
+
+  /// Mensaje si la última consulta a la API falló (null si todo va bien).
+  String? get errorConexion => _errorConexion;
+
+  // ───────────────────────── Sesión ─────────────────────────
+
+  /// POST /auth/login. En modo API carga el estado y empieza a consultarlo.
+  Future<Usuario> iniciarSesion(String usuario, String pin) async {
+    final u = await _auth.login(usuario, pin);
+    _usuario = u;
+    if (remoto) {
+      try {
+        await refrescar(lanzarError: true);
+      } on ReglaNegocioException catch (e) {
+        cerrarSesion();
+        throw AuthException(e.mensaje);
+      }
+      _sondeo?.cancel();
+      _sondeo = Timer.periodic(intervalo, (_) => refrescar());
+    }
+    notifyListeners();
+    return u;
+  }
+
+  void cerrarSesion() {
+    _sondeo?.cancel();
+    _sondeo = null;
+    _auth.logout();
+    _usuario = null;
+    _errorConexion = null;
+  }
+
+  @override
+  void dispose() {
+    _sondeo?.cancel();
+    super.dispose();
+  }
 
   // ───────────────────────── Menú ─────────────────────────
 
-  List<Categoria> get categorias => categoriasDemo;
+  List<Categoria> get categorias => _categorias;
 
   List<Platillo> get menu => List.unmodifiable(_menu);
 
@@ -99,10 +175,23 @@ class OrdenStore extends ChangeNotifier {
 
   Platillo _platillo(int id) => _menu.firstWhere((p) => p.id == id);
 
+  Platillo? _platilloONull(int id) {
+    for (final p in _menu) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
   /// PATCH /menu/items/{id}: agota o vuelve a habilitar un platillo (`menu.updated`).
-  void setDisponible(int platilloId, bool disponible) {
+  Future<void> setDisponible(int platilloId, bool disponible) async {
     final i = _menu.indexWhere((p) => p.id == platilloId);
     if (i < 0) throw const ReglaNegocioException('El platillo no existe');
+    if (remoto) {
+      final json = await _llamar((a) => a.patch('/menu/items/$platilloId', {'available': disponible}));
+      _menu[i] = Platillo.fromJson(json as Map<String, dynamic>);
+      notifyListeners();
+      return;
+    }
     _menu[i] = _menu[i].copyWith(disponible: disponible);
     notifyListeners();
   }
@@ -111,7 +200,7 @@ class OrdenStore extends ChangeNotifier {
 
   /// Mesas con su estado calculado a partir de las órdenes (GET /tables).
   List<Mesa> get mesas => [
-        for (final base in mesasDemo)
+        for (final base in _mesasBase)
           () {
             final o = ordenActivaDeMesa(base.numero);
             if (o == null) {
@@ -130,6 +219,9 @@ class OrdenStore extends ChangeNotifier {
             );
           }(),
       ];
+
+  /// Zonas del restaurante en el orden en que aparecen las mesas.
+  List<String> get zonas => {for (final m in _mesasBase) m.zona}.toList();
 
   // ───────────────────────── Consultas de órdenes ─────────────────────────
 
@@ -180,13 +272,21 @@ class OrdenStore extends ChangeNotifier {
   // ───────────────────────── Mesero ─────────────────────────
 
   /// POST /orders. Falla (409) si la mesa ya tiene una orden activa.
-  Orden crearOrden({
+  Future<Orden> crearOrden({
     required int mesa,
     required int comensales,
     required Usuario mesero,
     required List<LineaPedido> lineas,
-  }) {
-    if (!mesasDemo.any((m) => m.numero == mesa)) {
+  }) async {
+    if (remoto) {
+      if (lineas.isEmpty) throw const ReglaNegocioException('Agrega al menos un platillo');
+      final json = await _llamar((a) => a.post(
+            '/orders',
+            cuerpoCrearOrden(mesa, comensales, lineas, tableId: _tablaIdPorNumero[mesa]),
+          ));
+      return _recibirOrden(json);
+    }
+    if (!_mesasBase.any((m) => m.numero == mesa)) {
       throw ReglaNegocioException('La mesa $mesa no existe');
     }
     if (ordenActivaDeMesa(mesa) != null) {
@@ -216,7 +316,12 @@ class OrdenStore extends ChangeNotifier {
   }
 
   /// POST /orders/{id}/items: agrega platillos a una orden abierta.
-  void agregarItems(int ordenId, List<LineaPedido> lineas) {
+  Future<void> agregarItems(int ordenId, List<LineaPedido> lineas) async {
+    if (remoto) {
+      if (lineas.isEmpty) throw const ReglaNegocioException('Agrega al menos un platillo');
+      _recibirOrden(await _llamar((a) => a.post('/orders/$ordenId/items', {'items': cuerpoLineas(lineas)})));
+      return;
+    }
     final orden = _requerirOrden(ordenId);
     if (orden.estado != EstadoOrden.abierta) {
       throw const ReglaNegocioException('La cuenta ya se pidió; reabre la orden para agregar platillos');
@@ -232,7 +337,12 @@ class OrdenStore extends ChangeNotifier {
   }
 
   /// DELETE /orders/{id}/items/{itemId}: cancela un platillo con motivo.
-  void cancelarItem(int ordenId, int itemId, String motivo) {
+  Future<void> cancelarItem(int ordenId, int itemId, String motivo) async {
+    if (remoto) {
+      if (motivo.trim().isEmpty) throw const ReglaNegocioException('Escribe el motivo de la cancelación');
+      _recibirOrden(await _llamar((a) => a.delete('/orders/$ordenId/items/$itemId', {'reason': motivo.trim()})));
+      return;
+    }
     final orden = _requerirOrden(ordenId);
     final item = _requerirItem(orden, itemId);
     if (orden.estado != EstadoOrden.abierta) {
@@ -257,8 +367,19 @@ class OrdenStore extends ChangeNotifier {
   }
 
   /// Marca como entregados todos los platillos listos de la orden.
-  void entregarListos(int ordenId) {
+  Future<void> entregarListos(int ordenId) async {
     final orden = _requerirOrden(ordenId);
+    if (remoto) {
+      final listos = orden.items.where((i) => i.estado == EstadoItem.listo).toList();
+      if (listos.isEmpty) throw const ReglaNegocioException('No hay platillos listos por entregar');
+      for (final i in listos) {
+        _recibirOrden(await _llamar((a) => a.patch(
+              '/orders/$ordenId/items/${i.id}/status',
+              {'status': EstadoItem.entregado.apiValue},
+            )));
+      }
+      return;
+    }
     var cambios = 0;
     for (final i in orden.items) {
       if (i.estado == EstadoItem.listo) {
@@ -273,7 +394,11 @@ class OrdenStore extends ChangeNotifier {
   }
 
   /// El mesero pide la cuenta: la mesa pasa a "por cobrar" y avisa a caja.
-  void pedirCuenta(int ordenId) {
+  Future<void> pedirCuenta(int ordenId) async {
+    if (remoto) {
+      _recibirOrden(await _llamar((a) => a.post('/orders/$ordenId/billing')));
+      return;
+    }
     final orden = _requerirOrden(ordenId);
     if (orden.estado != EstadoOrden.abierta) {
       throw const ReglaNegocioException('La cuenta ya fue solicitada');
@@ -294,7 +419,11 @@ class OrdenStore extends ChangeNotifier {
   }
 
   /// Regresa la mesa a "ocupada" si aún no se registra ningún pago.
-  void reabrirOrden(int ordenId) {
+  Future<void> reabrirOrden(int ordenId) async {
+    if (remoto) {
+      _recibirOrden(await _llamar((a) => a.post('/orders/$ordenId/reopen')));
+      return;
+    }
     final orden = _requerirOrden(ordenId);
     if (orden.estado != EstadoOrden.porCobrar) {
       throw const ReglaNegocioException('La orden no está por cobrar');
@@ -318,7 +447,12 @@ class OrdenStore extends ChangeNotifier {
 
   /// PATCH /orders/{id}/items/{itemId}/status
   /// pendiente → preparando → listo → entregado.
-  void cambiarEstadoItem(int ordenId, int itemId, EstadoItem nuevo) {
+  Future<void> cambiarEstadoItem(int ordenId, int itemId, EstadoItem nuevo) async {
+    if (remoto) {
+      _recibirOrden(await _llamar(
+          (a) => a.patch('/orders/$ordenId/items/$itemId/status', {'status': nuevo.apiValue})));
+      return;
+    }
     final orden = _requerirOrden(ordenId);
     final item = _requerirItem(orden, itemId);
     if (_siguienteEstado[item.estado] != nuevo) {
@@ -345,8 +479,18 @@ class OrdenStore extends ChangeNotifier {
   }
 
   /// Cocina marca de una vez todos los platillos pendientes como "en preparación".
-  void iniciarPreparacion(int ordenId) {
+  Future<void> iniciarPreparacion(int ordenId) async {
     final orden = _requerirOrden(ordenId);
+    if (remoto) {
+      final pendientes = orden.items.where((i) => i.estado == EstadoItem.pendiente).toList();
+      for (final i in pendientes) {
+        _recibirOrden(await _llamar((a) => a.patch(
+              '/orders/$ordenId/items/${i.id}/status',
+              {'status': EstadoItem.preparando.apiValue},
+            )));
+      }
+      return;
+    }
     for (final i in orden.items) {
       if (i.estado == EstadoItem.pendiente) i.estado = EstadoItem.preparando;
     }
@@ -356,7 +500,12 @@ class OrdenStore extends ChangeNotifier {
   // ───────────────────────── Caja ─────────────────────────
 
   /// Define descuento (%) y propina ($) antes del primer pago.
-  void aplicarAjustes(int ordenId, {required double descuentoPct, required double propina}) {
+  Future<void> aplicarAjustes(int ordenId, {required double descuentoPct, required double propina}) async {
+    if (remoto) {
+      _recibirOrden(await _llamar(
+          (a) => a.patch('/orders/$ordenId', {'discountPct': descuentoPct, 'tip': redondear(propina)})));
+      return;
+    }
     final orden = _requerirOrden(ordenId);
     if (orden.estado != EstadoOrden.porCobrar) {
       throw const ReglaNegocioException('Solo se puede ajustar una cuenta por cobrar');
@@ -377,13 +526,24 @@ class OrdenStore extends ChangeNotifier {
 
   /// POST /orders/{id}/payments. Cuando el saldo llega a cero la orden se
   /// cierra y la mesa queda libre.
-  Pago registrarPago(
+  Future<Pago> registrarPago(
     int ordenId, {
     required MetodoPago metodo,
     required double monto,
     required int cajeroId,
     double? recibido,
-  }) {
+  }) async {
+    if (remoto) {
+      final r = await _llamar((a) => a.post('/orders/$ordenId/payments', {
+            'method': metodo.apiValue,
+            'amount': redondear(monto),
+            if (metodo == MetodoPago.efectivo && recibido != null) 'received': recibido,
+          })) as Map<String, dynamic>;
+      final orden = _recibirOrden(r['order']);
+      final pagoId = r['paymentId'] as int;
+      unawaited(_actualizarResumen());
+      return orden.pagos.firstWhere((p) => p.id == pagoId);
+    }
     final orden = _requerirOrden(ordenId);
     if (orden.estado != EstadoOrden.porCobrar) {
       throw const ReglaNegocioException('La cuenta no está lista para cobrarse');
@@ -421,7 +581,20 @@ class OrdenStore extends ChangeNotifier {
   }
 
   /// Corte de caja / reporte de ventas del día (GET /reports/sales).
+  /// En modo API regresa la última respuesta del servidor.
   ResumenVentas resumenDelDia() {
+    if (remoto) {
+      return _resumenRemoto ??
+          ResumenVentas(
+            ordenes: 0,
+            ventas: 0,
+            propinas: 0,
+            descuentos: 0,
+            porMetodo: {for (final m in MetodoPago.values) m: 0.0},
+            platillos: const {},
+            porMesero: const {},
+          );
+    }
     final pagadas = ordenesPagadas;
     final porMetodo = <MetodoPago, double>{for (final m in MetodoPago.values) m: 0};
     final platillos = <String, int>{};
@@ -481,6 +654,184 @@ class OrdenStore extends ChangeNotifier {
       usuarioId: usuarioId,
       rol: rol,
     ));
+  }
+
+  // ───────────────────────── Sincronización con la API ─────────────────────────
+
+  /// Consulta menú, mesas y órdenes activas (y el reporte, para caja y
+  /// gerente). Con [lanzarError] los errores llegan al que llama; si no, se
+  /// guardan en [errorConexion] y se reintenta en la siguiente vuelta.
+  Future<void> refrescar({bool lanzarError = false}) async {
+    final a = api;
+    if (a == null || _consultando) return;
+    _consultando = true;
+    final cambiosAntes = _cambiosLocales;
+    try {
+      final r = await Future.wait([
+        a.get('/menu/categories'),
+        a.get('/menu/items'),
+        a.get('/tables'),
+        a.get('/orders?status=active'),
+      ]);
+      final resumen = _puedeVerVentas ? await a.get('/reports/sales') : null;
+
+      _categorias = [
+        for (final c in (r[0] as List).cast<Map<String, dynamic>>())
+          Categoria(id: c['id'] as int, nombre: c['name'] as String, icono: _iconoCategoria(c['id'] as int)),
+      ];
+      _menu
+        ..clear()
+        ..addAll((r[1] as List).cast<Map<String, dynamic>>().map(Platillo.fromJson));
+      _tablaIdPorNumero.clear();
+      _mesasBase = [
+        for (final t in (r[2] as List).cast<Map<String, dynamic>>())
+          () {
+            _tablaIdPorNumero[t['number'] as int] = t['id'] as int;
+            return Mesa(
+              numero: t['number'] as int,
+              zona: t['zone'] as String,
+              asientos: t['seats'] as int,
+              estado: EstadoMesa.libre,
+            );
+          }(),
+      ];
+      if (resumen != null) _resumenRemoto = _resumenDesdeJson(resumen as Map<String, dynamic>);
+
+      // Si mientras tanto el usuario hizo un cambio, esta foto ya es vieja:
+      // la siguiente consulta la corrige.
+      if (cambiosAntes == _cambiosLocales) {
+        final activas = [for (final j in r[3] as List) Orden.fromJson(j as Map<String, dynamic>, _platilloONull)];
+        final ids = {for (final o in activas) o.id};
+        // Las que ya no están activas se cerraron o cancelaron: se pide su estado final.
+        final cerradas = <Orden>[];
+        for (final o in _ordenes.where((o) => o.activa && !ids.contains(o.id)).toList()) {
+          try {
+            cerradas.add(Orden.fromJson(await a.get('/orders/${o.id}') as Map<String, dynamic>, _platilloONull));
+          } on ApiException {
+            _ordenes.remove(o);
+          }
+        }
+        _integrar([...activas, ...cerradas], avisar: !_primeraCarga);
+        _primeraCarga = false;
+      }
+      _errorConexion = null;
+      notifyListeners();
+    } on ApiException catch (e) {
+      final mensaje = e.status == 401 ? 'Tu sesión venció. Sal y vuelve a entrar.' : e.mensaje;
+      if (lanzarError) throw ReglaNegocioException(mensaje);
+      if (_errorConexion != mensaje) {
+        _errorConexion = mensaje;
+        notifyListeners();
+      }
+    } finally {
+      _consultando = false;
+    }
+  }
+
+  bool get _puedeVerVentas => _usuario?.rol == Rol.cajero || _usuario?.rol == Rol.gerente;
+
+  Future<void> _actualizarResumen() async {
+    final a = api;
+    if (a == null || !_puedeVerVentas) return;
+    try {
+      _resumenRemoto = _resumenDesdeJson(await a.get('/reports/sales') as Map<String, dynamic>);
+      notifyListeners();
+    } on ApiException {
+      // Se reintenta en la siguiente consulta.
+    }
+  }
+
+  /// Ejecuta una llamada a la API y traduce sus errores a [ReglaNegocioException].
+  Future<dynamic> _llamar(Future<dynamic> Function(ApiClient a) llamada) async {
+    try {
+      return await llamada(api!);
+    } on ApiException catch (e) {
+      throw ReglaNegocioException(e.mensaje);
+    }
+  }
+
+  /// Integra la orden que regresó una acción y avisa a las pantallas.
+  Orden _recibirOrden(dynamic json) {
+    final orden = Orden.fromJson(json as Map<String, dynamic>, _platilloONull);
+    _cambiosLocales++;
+    _integrar([orden], avisar: true);
+    notifyListeners();
+    return orden;
+  }
+
+  /// Reemplaza o agrega órdenes y genera los avisos que correspondan a lo
+  /// que cambió (nueva orden, platillo listo, cuenta solicitada...).
+  void _integrar(List<Orden> nuevas, {required bool avisar}) {
+    for (final nueva in nuevas) {
+      final i = _ordenes.indexWhere((o) => o.id == nueva.id);
+      final vieja = i < 0 ? null : _ordenes[i];
+      if (avisar) _avisarCambios(vieja, nueva);
+      if (i < 0) {
+        _ordenes.add(nueva);
+      } else {
+        _ordenes[i] = nueva;
+      }
+    }
+  }
+
+  void _avisarCambios(Orden? vieja, Orden nueva) {
+    final mesero = nueva.mesero.nombre.split(' ').first;
+    if (vieja == null) {
+      // Orden que este dispositivo no había visto (pudo avanzar entre dos consultas).
+      if (nueva.estado == EstadoOrden.abierta) {
+        _notificar('Nueva orden · Mesa ${nueva.mesa}', '${nueva.piezas} platillos de $mesero', rol: Rol.cocinero);
+      } else if (nueva.estado == EstadoOrden.porCobrar) {
+        _notificar('Cuenta solicitada · Mesa ${nueva.mesa}', 'Total ${pesos(nueva.total)}', rol: Rol.cajero);
+      }
+      return;
+    }
+    final antes = {for (final i in vieja.items) i.id: i.estado};
+    final agregados = nueva.items.where((i) => !antes.containsKey(i.id)).fold<int>(0, (s, i) => s + i.cantidad);
+    if (agregados > 0) {
+      _notificar('Orden actualizada · Mesa ${nueva.mesa}', 'Se agregaron $agregados platillos', rol: Rol.cocinero);
+    }
+    var nuevosListos = 0;
+    for (final item in nueva.items) {
+      final previo = antes[item.id];
+      if (item.estado == EstadoItem.listo && previo != null && previo != EstadoItem.listo) {
+        nuevosListos++;
+        _notificar('Mesa ${nueva.mesa} · platillo listo', '${item.platillo.nombre} ×${item.cantidad}',
+            usuarioId: nueva.mesero.id);
+      }
+    }
+    if (nuevosListos > 0 && nueva.lista && !vieja.lista && nueva.itemsVigentes.length > 1) {
+      _notificar('Mesa ${nueva.mesa} · orden completa', 'Todo está listo para servir', usuarioId: nueva.mesero.id);
+    }
+    if (vieja.estado == EstadoOrden.abierta && nueva.estado == EstadoOrden.porCobrar) {
+      _notificar('Cuenta solicitada · Mesa ${nueva.mesa}', 'Total ${pesos(nueva.total)}', rol: Rol.cajero);
+    }
+  }
+
+  IconData _iconoCategoria(int id) {
+    for (final c in categoriasDemo) {
+      if (c.id == id) return c.icono;
+    }
+    return Icons.restaurant;
+  }
+
+  ResumenVentas _resumenDesdeJson(Map<String, dynamic> j) {
+    double n(Object? v) => (v as num?)?.toDouble() ?? 0;
+    final metodos = (j['byMethod'] as Map<String, dynamic>?) ?? const {};
+    return ResumenVentas(
+      ordenes: (j['orders'] as num?)?.toInt() ?? 0,
+      ventas: n(j['sales']),
+      propinas: n(j['tips']),
+      descuentos: n(j['discounts']),
+      porMetodo: {for (final m in MetodoPago.values) m: n(metodos[m.apiValue])},
+      platillos: {
+        for (final p in ((j['topItems'] as List?) ?? const []).cast<Map<String, dynamic>>())
+          p['name'] as String: (p['quantity'] as num).toInt(),
+      },
+      porMesero: {
+        for (final w in ((j['byWaiter'] as List?) ?? const []).cast<Map<String, dynamic>>())
+          w['name'] as String: n(w['total']),
+      },
+    );
   }
 
   // ───────────────────────── Internos ─────────────────────────

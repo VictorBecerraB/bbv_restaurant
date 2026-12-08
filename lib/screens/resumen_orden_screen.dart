@@ -29,6 +29,7 @@ class ResumenOrdenScreen extends StatefulWidget {
 class _ResumenOrdenScreenState extends State<ResumenOrdenScreen> {
   late final List<LineaPedido> _lineas = List.of(widget.lineas);
   late int _comensales = widget.mesa.asientos < 2 ? widget.mesa.asientos : 2;
+  bool _enviando = false;
 
   bool get _agregando => widget.mesa.ordenId != null;
   double get _subtotal => redondear(_lineas.fold(0.0, (s, l) => s + l.importe));
@@ -46,15 +47,16 @@ class _ResumenOrdenScreenState extends State<ResumenOrdenScreen> {
     if (_lineas.isEmpty) Navigator.of(context).pop();
   }
 
-  void _enviar() {
+  Future<void> _enviar() async {
     final store = StoreScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final navegador = Navigator.of(context);
+    setState(() => _enviando = true);
     try {
       if (_agregando) {
-        store.agregarItems(widget.mesa.ordenId!, _lineas);
+        await store.agregarItems(widget.mesa.ordenId!, _lineas);
       } else {
-        store.crearOrden(
+        await store.crearOrden(
           mesa: widget.mesa.numero,
           comensales: _comensales,
           mesero: widget.usuario,
@@ -62,6 +64,7 @@ class _ResumenOrdenScreenState extends State<ResumenOrdenScreen> {
         );
       }
     } on ReglaNegocioException catch (e) {
+      if (mounted) setState(() => _enviando = false);
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(e.mensaje), behavior: SnackBarBehavior.floating));
@@ -188,8 +191,11 @@ class _ResumenOrdenScreenState extends State<ResumenOrdenScreen> {
           const SizedBox(height: 24),
           FilledButton.icon(
             key: const Key('boton_enviar'),
-            onPressed: _enviar,
-            icon: const Icon(Icons.send),
+            onPressed: _enviando ? null : _enviar,
+            icon: _enviando
+                ? const SizedBox(
+                    width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : const Icon(Icons.send),
             label: Text(_agregando ? 'Agregar a la orden' : 'Enviar a cocina'),
           ),
         ],

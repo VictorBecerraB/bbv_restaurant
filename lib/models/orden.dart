@@ -43,13 +43,33 @@ extension EstadoItemUI on EstadoItem {
   }
 
   /// Valor que viaja en la API (PATCH /orders/{id}/items/{itemId}/status).
-  String get apiValue => name;
+  String get apiValue => const {
+        EstadoItem.pendiente: 'pending',
+        EstadoItem.preparando: 'preparing',
+        EstadoItem.listo: 'ready',
+        EstadoItem.entregado: 'delivered',
+        EstadoItem.cancelado: 'cancelled',
+      }[this]!;
+
+  static EstadoItem desdeApi(String valor) =>
+      EstadoItem.values.firstWhere((e) => e.apiValue == valor, orElse: () => EstadoItem.pendiente);
 }
 
 /// Estado de la orden (`orders.status`); `porCobrar` = el mesero pidió la cuenta.
 enum EstadoOrden { abierta, porCobrar, pagada, cancelada }
 
 extension EstadoOrdenUI on EstadoOrden {
+  /// Valor de `orders.status` en la API.
+  String get apiValue => const {
+        EstadoOrden.abierta: 'open',
+        EstadoOrden.porCobrar: 'billing',
+        EstadoOrden.pagada: 'closed',
+        EstadoOrden.cancelada: 'cancelled',
+      }[this]!;
+
+  static EstadoOrden desdeApi(String valor) =>
+      EstadoOrden.values.firstWhere((e) => e.apiValue == valor, orElse: () => EstadoOrden.abierta);
+
   String get etiqueta {
     switch (this) {
       case EstadoOrden.abierta:
@@ -81,6 +101,16 @@ extension EstadoOrdenUI on EstadoOrden {
 enum MetodoPago { efectivo, tarjeta, transferencia }
 
 extension MetodoPagoUI on MetodoPago {
+  /// Valor de `payments.method` en la API.
+  String get apiValue => const {
+        MetodoPago.efectivo: 'cash',
+        MetodoPago.tarjeta: 'card',
+        MetodoPago.transferencia: 'transfer',
+      }[this]!;
+
+  static MetodoPago desdeApi(String valor) =>
+      MetodoPago.values.firstWhere((m) => m.apiValue == valor, orElse: () => MetodoPago.efectivo);
+
   String get etiqueta {
     switch (this) {
       case MetodoPago.efectivo:
@@ -122,14 +152,16 @@ class LineaPedido {
 }
 
 /// Cuerpo de POST /api/v1/orders (ver docs/API.md).
-Map<String, dynamic> cuerpoCrearOrden(int mesa, int comensales, List<LineaPedido> lineas) => {
-      'tableId': mesa,
+/// [tableId] es el id de la mesa en la base; si se omite se usa el número.
+Map<String, dynamic> cuerpoCrearOrden(int mesa, int comensales, List<LineaPedido> lineas, {int? tableId}) => {
+      'tableId': tableId ?? mesa,
       'guests': comensales,
-      'items': [
-        for (final l in lineas)
-          {'menuItemId': l.platillo.id, 'quantity': l.cantidad, 'notes': l.notas},
-      ],
+      'items': cuerpoLineas(lineas),
     };
+
+List<Map<String, dynamic>> cuerpoLineas(List<LineaPedido> lineas) => [
+      for (final l in lineas) {'menuItemId': l.platillo.id, 'quantity': l.cantidad, 'notes': l.notas.trim()},
+    ];
 
 /// Platillo dentro de una orden (tabla `order_items`).
 /// `precioUnitario` se copia al crear la orden: un cambio de precio del menú
@@ -150,7 +182,8 @@ class ItemOrden {
     this.notas = '',
     this.estado = EstadoItem.pendiente,
     this.motivoCancelacion,
-  }) : precioUnitario = platillo.precio;
+    double? precioUnitario,
+  }) : precioUnitario = precioUnitario ?? platillo.precio;
 
   bool get vigente => estado != EstadoItem.cancelado;
 
@@ -167,6 +200,16 @@ class Pago {
   final double? cambio;
   final int cajeroId;
   final DateTime fecha;
+
+  factory Pago.fromJson(Map<String, dynamic> j) => Pago(
+        id: j['id'] as int,
+        metodo: MetodoPagoUI.desdeApi(j['method'] as String),
+        monto: (j['amount'] as num).toDouble(),
+        recibido: (j['received'] as num?)?.toDouble(),
+        cambio: (j['change'] as num?)?.toDouble(),
+        cajeroId: j['cashierId'] as int,
+        fecha: DateTime.parse(j['paidAt'] as String).toLocal(),
+      );
 
   const Pago({
     required this.id,
@@ -226,4 +269,38 @@ class Orden {
       itemsVigentes.every((i) => i.estado == EstadoItem.listo || i.estado == EstadoItem.entregado);
 
   int get piezas => itemsVigentes.fold(0, (s, i) => s + i.cantidad);
+
+  /// Orden tal como la regresa la API (GET /orders, GET /orders/{id}).
+  /// [platillo] busca el platillo del menú por id (puede no existir si se borró).
+  factory Orden.fromJson(Map<String, dynamic> j, Platillo? Function(int id) platillo) {
+    final mesero = j['waiter'] as Map<String, dynamic>;
+    final orden = Orden(
+      id: j['id'] as int,
+      mesa: j['tableNumber'] as int,
+      mesero: Usuario(id: mesero['id'] as int, nombre: mesero['name'] as String, usuario: '', rol: Rol.mesero),
+      comensales: j['guests'] as int,
+      creadaEn: DateTime.parse(j['createdAt'] as String).toLocal(),
+      estado: EstadoOrdenUI.desdeApi(j['status'] as String),
+      descuentoPct: (j['discountPct'] as num).toDouble(),
+      propina: (j['tip'] as num).toDouble(),
+    );
+    final cerrada = j['closedAt'] as String?;
+    if (cerrada != null) orden.cerradaEn = DateTime.parse(cerrada).toLocal();
+    for (final i in (j['items'] as List).cast<Map<String, dynamic>>()) {
+      final menuId = i['menuItemId'] as int;
+      final precio = (i['unitPrice'] as num).toDouble();
+      orden.items.add(ItemOrden(
+        id: i['id'] as int,
+        platillo: platillo(menuId) ??
+            Platillo(id: menuId, categoriaId: 0, nombre: i['name'] as String, descripcion: '', precio: precio),
+        precioUnitario: precio,
+        cantidad: i['quantity'] as int,
+        notas: (i['notes'] as String?) ?? '',
+        estado: EstadoItemUI.desdeApi(i['status'] as String),
+        motivoCancelacion: i['cancelReason'] as String?,
+      ));
+    }
+    orden.pagos.addAll((j['payments'] as List).cast<Map<String, dynamic>>().map(Pago.fromJson));
+    return orden;
+  }
 }

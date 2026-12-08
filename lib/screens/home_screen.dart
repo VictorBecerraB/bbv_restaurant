@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../data/datos_demo.dart';
 import '../models/mesa.dart';
 import '../models/usuario.dart';
 import '../services/store_scope.dart';
@@ -112,6 +111,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (confirmar == true && mounted) {
+      StoreScope.of(context).cerrarSesion();
       Navigator.of(context).pushReplacementNamed(LoginScreen.routeName);
     }
   }
@@ -181,7 +181,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final u = widget.usuario;
     final texto = Theme.of(context).textTheme;
-    final noLeidas = StoreScope.of(context).noLeidas(u);
+    final store = StoreScope.of(context);
+    final noLeidas = store.noLeidas(u);
+    final errorConexion = store.errorConexion;
     final secciones = _secciones;
 
     return Scaffold(
@@ -227,10 +229,33 @@ class _HomeScreenState extends State<HomeScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      body: IndexedStack(
-        index: _tab,
+      body: Column(
         children: [
-          for (final seccion in secciones) _contenido(seccion, texto),
+          if (errorConexion != null)
+            Container(
+              key: const Key('aviso_sin_conexion'),
+              width: double.infinity,
+              color: const Color(0xFFFFE3E3),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              child: Row(
+                children: [
+                  const Icon(Icons.cloud_off, color: Color(0xFFC92A2A), size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text('Sin conexión con el servidor: $errorConexion',
+                        style: const TextStyle(color: Color(0xFFC92A2A))),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _tab,
+              children: [
+                for (final seccion in secciones) _contenido(seccion, texto),
+              ],
+            ),
+          ),
         ],
       ),
       floatingActionButton: secciones[_tab] == _Seccion.mesas && _puedeTomarOrden
@@ -326,7 +351,7 @@ class _HomeScreenState extends State<HomeScreen> {
               selected: _zona == null,
               onSelected: (_) => setState(() => _zona = null),
             ),
-            for (final z in zonas)
+            for (final z in StoreScope.of(context).zonas)
               ChoiceChip(
                 label: Text(z),
                 selected: _zona == z,

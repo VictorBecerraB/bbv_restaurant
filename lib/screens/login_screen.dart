@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
+import '../services/store_scope.dart';
 import '../theme/app_theme.dart';
 import 'home_screen.dart';
 
@@ -17,7 +18,6 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _usuarioCtrl = TextEditingController();
   final _pinCtrl = TextEditingController();
-  final _auth = AuthService();
 
   bool _ocultarPin = true;
   bool _cargando = false;
@@ -39,7 +39,7 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
-      final usuario = await _auth.login(_usuarioCtrl.text, _pinCtrl.text);
+      final usuario = await StoreScope.of(context).iniciarSesion(_usuarioCtrl.text, _pinCtrl.text);
       if (!mounted) return;
       Navigator.of(context).pushReplacementNamed(
         HomeScreen.routeName,
@@ -195,7 +195,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               style: texto.labelLarge?.copyWith(color: AppColors.dark)),
                           const SizedBox(height: 6),
                           Text(
-                            'luis / 1234 (mesero)\ncarlos / 1111 (cocina)\nana / 4321 (cajera)\nadmin / 0000 (gerente)',
+                            'luis / 1234 y carla / 2222 (meseros)\ncarlos / 1111 (cocina)\nana / 4321 (cajera)\nadmin / 0000 (gerente)',
                             style: texto.bodySmall?.copyWith(color: AppColors.muted, height: 1.5),
                           ),
                         ],
