@@ -1,5 +1,7 @@
 # Base de datos · PostgreSQL 16 (versión 1)
 
+> El esquema de abajo es el diseño de producción. El backend de esta entrega (`backend/`) usa SQLite con las mismas tablas y columnas (`backend/src/db.js`), para que se ejecute sin instalar un servidor de base de datos.
+
 Ocho tablas. Cada orden pertenece a una mesa y a un mesero; cada platillo de la orden guarda su propio estado para que cocina avance por partes. En la app móvil, una base SQLite local (drift) guardará el menú y las órdenes pendientes de enviar.
 
 ```mermaid
