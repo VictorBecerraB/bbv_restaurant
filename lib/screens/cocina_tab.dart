@@ -16,7 +16,7 @@ class CocinaTab extends StatefulWidget {
 
   /// Minutos a partir de los cuales la comanda pasa a amarillo y a rojo.
   static const int minutosAmarillo = 10;
-  static const int minutosRojo = 20;
+  static const int minutosRojo = 15;
 
   static Color semaforo(Duration espera) {
     if (espera.inMinutes >= minutosRojo) return AppColors.cancelado;

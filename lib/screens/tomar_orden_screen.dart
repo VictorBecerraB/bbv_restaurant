@@ -26,6 +26,7 @@ class _TomarOrdenScreenState extends State<TomarOrdenScreen> {
   static const int _maxPorPlatillo = 20;
 
   int _categoriaId = 1;
+  String _busqueda = '';
   final Map<int, LineaPedido> _carrito = {};
 
   bool get _agregando => widget.mesa.ordenId != null;
@@ -71,7 +72,10 @@ class _TomarOrdenScreenState extends State<TomarOrdenScreen> {
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
     final texto = Theme.of(context).textTheme;
-    final platillos = store.platillosDe(_categoriaId);
+    final q = _busqueda.trim().toLowerCase();
+    final platillos = q.isEmpty
+        ? store.platillosDe(_categoriaId)
+        : store.menu.where((p) => p.nombre.toLowerCase().contains(q)).toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -87,6 +91,18 @@ class _TomarOrdenScreenState extends State<TomarOrdenScreen> {
       ),
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: TextField(
+              key: const Key('campo_busqueda'),
+              onChanged: (v) => setState(() => _busqueda = v),
+              decoration: const InputDecoration(
+                hintText: 'Buscar platillo',
+                prefixIcon: Icon(Icons.search),
+                isDense: true,
+              ),
+            ),
+          ),
           SizedBox(
             height: 56,
             child: ListView(
