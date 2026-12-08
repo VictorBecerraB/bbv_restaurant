@@ -12,6 +12,11 @@ class AppColors {
   static const libre = Color(0xFF2F9E44);
   static const ocupada = Color(0xFFE8590C);
   static const porCobrar = Color(0xFF1971C2);
+  static const cancelado = Color(0xFFC92A2A);
+
+  // Pantalla de cocina (modo oscuro)
+  static const cocinaFondo = Color(0xFF1B1411);
+  static const cocinaTarjeta = Color(0xFF2B1D16);
 }
 
 class AppTheme {
