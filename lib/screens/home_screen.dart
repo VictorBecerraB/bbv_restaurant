@@ -7,13 +7,17 @@ import '../services/store_scope.dart';
 import '../theme/app_theme.dart';
 import '../widgets/mesa_card.dart';
 import '../widgets/stat_card.dart';
+import 'caja_tab.dart';
+import 'cocina_tab.dart';
 import 'login_screen.dart';
+import 'menu_admin_screen.dart';
 import 'notificaciones_screen.dart';
 import 'orden_detalle_screen.dart';
 import 'ordenes_tab.dart';
 import 'tomar_orden_screen.dart';
 
-/// Pantalla inicial: mapa de mesas del restaurante.
+/// Pantalla inicial. Muestra las pestañas que corresponden al rol del usuario
+/// (mesas y órdenes, cocina, caja o perfil).
 class HomeScreen extends StatefulWidget {
   static const routeName = '/home';
 
@@ -24,6 +28,9 @@ class HomeScreen extends StatefulWidget {
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
+
+/// Pestañas de la barra inferior.
+enum _Seccion { mesas, ordenes, cocina, caja, perfil }
 
 class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
@@ -149,7 +156,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ],
               const SizedBox(height: 20),
+              if (!libre || _puedeTomarOrden)
               FilledButton.icon(
+                key: const Key('boton_mesa_accion'),
                 onPressed: () {
                   Navigator.pop(ctx);
                   if (libre) {
@@ -173,6 +182,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final u = widget.usuario;
     final texto = Theme.of(context).textTheme;
     final noLeidas = StoreScope.of(context).noLeidas(u);
+    final secciones = _secciones;
 
     return Scaffold(
       appBar: AppBar(
@@ -220,12 +230,10 @@ class _HomeScreenState extends State<HomeScreen> {
       body: IndexedStack(
         index: _tab,
         children: [
-          _buildMesas(texto),
-          OrdenesTab(usuario: u),
-          _buildPerfil(texto),
+          for (final seccion in secciones) _contenido(seccion, texto),
         ],
       ),
-      floatingActionButton: _tab == 0
+      floatingActionButton: secciones[_tab] == _Seccion.mesas && _puedeTomarOrden
           ? FloatingActionButton.extended(
               key: const Key('boton_nueva_orden'),
               onPressed: _nuevaOrden,
@@ -236,13 +244,57 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.table_restaurant_outlined), selectedIcon: Icon(Icons.table_restaurant), label: 'Mesas'),
-          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Órdenes'),
-          NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Perfil'),
+        destinations: [
+          for (final seccion in secciones) _destino(seccion),
         ],
       ),
     );
+  }
+
+  /// Pestañas según el rol: cada quien ve solo lo que necesita.
+  List<_Seccion> get _secciones {
+    switch (widget.usuario.rol) {
+      case Rol.mesero:
+        return const [_Seccion.mesas, _Seccion.ordenes, _Seccion.perfil];
+      case Rol.cocinero:
+        return const [_Seccion.cocina, _Seccion.perfil];
+      case Rol.cajero:
+        return const [_Seccion.caja, _Seccion.mesas, _Seccion.perfil];
+      case Rol.gerente:
+        return const [_Seccion.mesas, _Seccion.ordenes, _Seccion.cocina, _Seccion.caja, _Seccion.perfil];
+    }
+  }
+
+  bool get _puedeTomarOrden => widget.usuario.rol == Rol.mesero || widget.usuario.rol == Rol.gerente;
+
+  Widget _contenido(_Seccion seccion, TextTheme texto) {
+    switch (seccion) {
+      case _Seccion.mesas:
+        return _buildMesas(texto);
+      case _Seccion.ordenes:
+        return OrdenesTab(usuario: widget.usuario);
+      case _Seccion.cocina:
+        return const CocinaTab();
+      case _Seccion.caja:
+        return CajaTab(usuario: widget.usuario);
+      case _Seccion.perfil:
+        return _buildPerfil(texto);
+    }
+  }
+
+  NavigationDestination _destino(_Seccion seccion) {
+    switch (seccion) {
+      case _Seccion.mesas:
+        return const NavigationDestination(icon: Icon(Icons.table_restaurant_outlined), selectedIcon: Icon(Icons.table_restaurant), label: 'Mesas');
+      case _Seccion.ordenes:
+        return const NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Órdenes');
+      case _Seccion.cocina:
+        return const NavigationDestination(icon: Icon(Icons.soup_kitchen_outlined), selectedIcon: Icon(Icons.soup_kitchen), label: 'Cocina');
+      case _Seccion.caja:
+        return const NavigationDestination(icon: Icon(Icons.point_of_sale_outlined), selectedIcon: Icon(Icons.point_of_sale), label: 'Caja');
+      case _Seccion.perfil:
+        return const NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Perfil');
+    }
   }
 
   Widget _buildMesas(TextTheme texto) {
@@ -321,6 +373,18 @@ class _HomeScreenState extends State<HomeScreen> {
         Text('@${u.usuario} · ${u.rol.etiqueta}',
             textAlign: TextAlign.center, style: texto.bodyMedium?.copyWith(color: AppColors.muted)),
         const SizedBox(height: 32),
+        if (u.rol == Rol.gerente) ...[
+          OutlinedButton.icon(
+            key: const Key('boton_menu_admin'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const MenuAdminScreen()),
+            ),
+            icon: const Icon(Icons.restaurant_menu),
+            label: const Text('Disponibilidad del menú'),
+          ),
+          const SizedBox(height: 12),
+        ],
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
           onPressed: _cerrarSesion,

@@ -24,6 +24,10 @@ class AuthService {
       pin: '4321',
       usuario: Usuario(id: 4, nombre: 'Ana Ramírez', usuario: 'ana', rol: Rol.cajero),
     ),
+    'carlos': (
+      pin: '1111',
+      usuario: Usuario(id: 6, nombre: 'Carlos Pech', usuario: 'carlos', rol: Rol.cocinero),
+    ),
     'admin': (
       pin: '0000',
       usuario: Usuario(id: 1, nombre: 'Víctor Becerra', usuario: 'admin', rol: Rol.gerente),
