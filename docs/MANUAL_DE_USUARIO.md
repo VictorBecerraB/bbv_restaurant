@@ -9,17 +9,30 @@ Sistema de comandas de **Tacos Brothers**. Los meseros toman la orden en el celu
 | Usuario | PIN | Rol | Qué ve |
 | --- | --- | --- | --- |
 | `luis` | `1234` | Mesero | Mesas, Órdenes, Perfil |
+| `carla` | `2222` | Mesera | Mesas, Órdenes, Perfil |
 | `carlos` | `1111` | Cocinero | Cocina, Perfil |
 | `ana` | `4321` | Cajera | Caja, Mesas, Perfil |
 | `admin` | `0000` | Gerente | Todo, y disponibilidad del menú |
 
 ### Cómo ejecutarla (Mac)
 
+Primero enciende el servidor en una terminal y déjala abierta:
+
+```bash
+cd bbv_restaurant/backend
+npm install      # solo la primera vez
+npm start
+```
+
+Después, en otra terminal:
+
 ```bash
 cd bbv_restaurant
 flutter pub get
 flutter run -d chrome
 ```
+
+Para probar varios roles a la vez, abre la app en dos ventanas de Chrome (por ejemplo, mesero en una y cocina en otra): los cambios aparecen en la otra en unos 3 segundos. Sin servidor puedes usar `flutter run -d chrome --dart-define=DEMO=true`.
 
 ### Colores de las mesas
 
@@ -123,6 +136,7 @@ El gerente ve todas las pestañas (Mesas, Órdenes, Cocina, Caja y Perfil) y pue
 | Mensaje | Qué hacer |
 | --- | --- |
 | "Usuario o PIN incorrectos" | Revisa los datos de la tabla de usuarios de prueba |
+| "No se pudo conectar con el servidor" o barra roja "Sin conexión" | Revisa que `npm start` siga corriendo en `backend/`; la app se reconecta sola |
 | "La mesa N ya tiene una orden abierta" | Abre la orden existente y usa **Agregar platillos** |
 | "Aún hay platillos en cocina" | Espera a que cocina marque *Listo* |
 | "Marca como entregados los platillos listos antes de pedir la cuenta" | Usa **Entregar todo lo listo** |
@@ -131,4 +145,4 @@ El gerente ve todas las pestañas (Mesas, Órdenes, Cocina, Caja y Perfil) y pue
 
 ## 8. Alcance de esta versión
 
-Los datos viven en la memoria de la app: al cerrarla se reinician con los datos de demostración. La conexión a la API REST, la base de datos PostgreSQL, el tiempo real por WebSockets y la impresión en térmica están diseñados en [`API.md`](API.md) y [`BASE_DE_DATOS.md`](BASE_DE_DATOS.md) para la siguiente fase.
+Los datos se guardan en la base del servidor (`backend/bbv.db`), así que no se pierden al cerrar la app. Para empezar de cero, detén el servidor y borra ese archivo. Los avisos de la campana se guardan solo en cada dispositivo. La base PostgreSQL, el tiempo real por WebSockets y la impresión en térmica están diseñados en [`API.md`](API.md) y [`BASE_DE_DATOS.md`](BASE_DE_DATOS.md) para la siguiente fase.

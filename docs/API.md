@@ -2,7 +2,7 @@
 
 REST sobre HTTPS, JSON, base `https://central.tacosbrothers.local/api/v1`. Tiempo real con WebSockets (Socket.IO). Documentación OpenAPI en `/api/docs`.
 
-> **Estado:** la app Flutter de esta entrega funciona con `OrdenStore` (`lib/services/orden_store.dart`), que implementa estas mismas reglas en memoria. Cada método del store equivale a un endpoint; al construir el backend, solo cambia su cuerpo por una llamada HTTP.
+> **Estado:** la API está implementada en [`backend/`](../backend) (Node.js + Express + SQLite) con estas mismas rutas, reglas y formato de errores, y tiene pruebas de integración (`npm test`). La app Flutter está conectada: `OrdenStore` (`lib/services/orden_store.dart`) llama al endpoint de la tabla en cada acción mediante `ApiClient` (`lib/services/api_client.dart`). Los eventos en tiempo real (WebSockets) quedan pendientes: la app consulta `GET /tables`, `GET /menu/items` y `GET /orders?status=active` cada 3 segundos y genera los avisos comparando cada consulta con la anterior.
 
 ## Autenticación
 
@@ -20,7 +20,7 @@ Usuario y PIN de 4–6 dígitos → JWT (12 h) + refresh token. Cada petición l
 | PATCH | `/menu/items/{id}` | Precio / disponibilidad | Gerente | `OrdenStore.setDisponible` |
 | GET | `/tables` | Mesas con estado | Mesero, Cajero | `OrdenStore.mesas` |
 | POST | `/orders` | Crea orden | Mesero | `OrdenStore.crearOrden` |
-| GET | `/orders?status=` | Lista órdenes | Cocinero, Cajero | `ordenesCocina`, `ordenesPorCobrar` |
+| GET | `/orders?status=&mine=true` | Lista órdenes (`mine=true`: solo las del usuario) | Todos | `ordenesCocina`, `ordenesPorCobrar` |
 | GET | `/orders/{id}` | Detalle | Todos | `ordenPorId` |
 | POST | `/orders/{id}/items` | Agrega platillos | Mesero | `agregarItems` |
 | PATCH | `/orders/{id}/items/{itemId}/status` | `preparing` / `ready` / `delivered` | Cocinero, Mesero | `cambiarEstadoItem` |
@@ -30,7 +30,7 @@ Usuario y PIN de 4–6 dígitos → JWT (12 h) + refresh token. Cada petición l
 | GET | `/reports/sales?from=&to=` | Ventas por día, platillo y mesero | Gerente | `resumenDelDia` |
 | GET | `/users` · POST `/users` | Usuarios | Gerente | — |
 
-`POST /orders/{id}/billing` es el único endpoint añadido respecto a la propuesta: la app necesita un paso explícito para que la mesa pase a "por cobrar".
+`POST /orders/{id}/billing` y `POST /orders/{id}/reopen` se añadieron respecto a la propuesta: la app necesita pasos explícitos para que la mesa pase a "por cobrar" y para corregir una cuenta pedida por error. `PATCH /orders/{id}` (`discountPct`, `tip`) fija descuento y propina antes del primer pago.
 
 ### Crear orden
 

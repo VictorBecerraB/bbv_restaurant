@@ -8,8 +8,8 @@
 | **Especificación técnica**: API | [`API.md`](API.md) |
 | **Especificación técnica**: base de datos | [`BASE_DE_DATOS.md`](BASE_DE_DATOS.md) |
 | **Especificación técnica**: app móvil Flutter | Este repositorio (`lib/`) y la estructura descrita en el [README](../README.md) |
-| **Diseño** | Mockups en [`mockups/`](mockups) · Figma: _pegar aquí el enlace_ |
-| **Repositorios** | Frontend Flutter: https://github.com/VictorBecerraB/bbv_restaurant · Backend: _pegar aquí el enlace_ |
+| **Diseño** | Mockups en [`mockups/`](mockups) |
+| **Repositorios** | Monorepo: https://github.com/VictorBecerraB/bbv_restaurant. La app Flutter está en la raíz (`lib/`) y el backend en [`backend/`](../backend) |
 | **Manual de usuario** | [`MANUAL_DE_USUARIO.md`](MANUAL_DE_USUARIO.md) y [`Manual_de_usuario_BBV_Restaurant.pdf`](Manual_de_usuario_BBV_Restaurant.pdf) |
 
 ## Qué incluye la app en esta entrega
@@ -28,7 +28,8 @@
 
 ## Pendiente (fuera del alcance de esta entrega)
 
-- Backend NestJS + PostgreSQL: diseñado en `API.md` y `BASE_DE_DATOS.md`. La app usa `OrdenStore` en memoria con las mismas reglas.
+- Backend: implementado en `backend/` con Node.js + Express + SQLite, y la app conectada a él. La versión de producción con NestJS + PostgreSQL está diseñada en `API.md` y `BASE_DE_DATOS.md`; las rutas y reglas son las mismas.
+- Tiempo real: la app consulta la API cada 3 segundos en lugar de usar WebSockets.
 - WebSockets, modo sin conexión (SQLite/drift) e impresión térmica ESC/POS: el ticket se imprime de forma simulada.
 - La cocina y la caja se ejecutan dentro de la misma app Flutter según el rol; la propuesta contempla un cliente de escritorio aparte.
 
