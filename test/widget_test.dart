@@ -2,10 +2,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 
 import 'package:bbv_restaurant/main.dart';
+import 'package:bbv_restaurant/services/orden_store.dart';
 
 void main() {
   testWidgets('El login valida campos y entra a la pantalla de mesas', (tester) async {
-    await tester.pumpWidget(const BBVRestaurantApp());
+    await tester.pumpWidget(BBVRestaurantApp(store: OrdenStore()));
 
     expect(find.text('Tacos Brothers'), findsOneWidget);
 

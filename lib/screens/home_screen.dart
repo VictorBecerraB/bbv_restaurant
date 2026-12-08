@@ -1,14 +1,22 @@
 import 'package:flutter/material.dart';
 
-import '../data/datos_demo.dart';
 import '../models/mesa.dart';
 import '../models/usuario.dart';
+import '../services/store_scope.dart';
 import '../theme/app_theme.dart';
 import '../widgets/mesa_card.dart';
 import '../widgets/stat_card.dart';
+import 'caja_tab.dart';
+import 'cocina_tab.dart';
 import 'login_screen.dart';
+import 'menu_admin_screen.dart';
+import 'notificaciones_screen.dart';
+import 'orden_detalle_screen.dart';
+import 'ordenes_tab.dart';
+import 'tomar_orden_screen.dart';
 
-/// Pantalla inicial: mapa de mesas del restaurante.
+/// Pantalla inicial. Muestra las pestañas que corresponden al rol del usuario
+/// (mesas y órdenes, cocina, caja o perfil).
 class HomeScreen extends StatefulWidget {
   static const routeName = '/home';
 
@@ -20,22 +28,70 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
+/// Pestañas de la barra inferior.
+enum _Seccion { mesas, ordenes, cocina, caja, perfil }
+
 class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
   String? _zona; // null = todas
 
-  List<Mesa> get _mesasFiltradas =>
-      _zona == null ? mesasDemo : mesasDemo.where((m) => m.zona == _zona).toList();
-
-  int _contar(EstadoMesa estado) => mesasDemo.where((m) => m.estado == estado).length;
-
-  void _proximamente(String funcion) {
+  void _aviso(String mensaje) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text('$funcion: disponible en el siguiente avance'),
-        behavior: SnackBarBehavior.floating,
-      ));
+      ..showSnackBar(SnackBar(content: Text(mensaje), behavior: SnackBarBehavior.floating));
+  }
+
+  void _tomarOrden(Mesa mesa) {
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => TomarOrdenScreen(usuario: widget.usuario, mesa: mesa),
+    ));
+  }
+
+  void _verOrden(Mesa mesa) {
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => OrdenDetalleScreen(usuario: widget.usuario, ordenId: mesa.ordenId!),
+    ));
+  }
+
+  /// Botón "Nueva orden": elige una mesa libre y abre el menú.
+  void _nuevaOrden() {
+    final libres = StoreScope.of(context).mesas.where((m) => m.estado == EstadoMesa.libre).toList();
+    if (libres.isEmpty) {
+      _aviso('No hay mesas libres');
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('¿Para qué mesa es la orden?',
+                style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final m in libres)
+                  ActionChip(
+                    key: Key('elegir_mesa_${m.numero}'),
+                    label: Text('Mesa ${m.numero} · ${m.zona}'),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _tomarOrden(m);
+                    },
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _cerrarSesion() async {
@@ -55,6 +111,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (confirmar == true && mounted) {
+      StoreScope.of(context).cerrarSesion();
       Navigator.of(context).pushReplacementNamed(LoginScreen.routeName);
     }
   }
@@ -99,10 +156,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ],
               const SizedBox(height: 20),
+              if (!libre || _puedeTomarOrden)
               FilledButton.icon(
+                key: const Key('boton_mesa_accion'),
                 onPressed: () {
                   Navigator.pop(ctx);
-                  _proximamente(libre ? 'Abrir mesa y tomar orden' : 'Ver orden de la mesa');
+                  if (libre) {
+                    _tomarOrden(mesa);
+                  } else {
+                    _verOrden(mesa);
+                  }
                 },
                 icon: Icon(libre ? Icons.add : Icons.receipt_long),
                 label: Text(libre ? 'Abrir mesa y tomar orden' : 'Ver orden'),
@@ -118,6 +181,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final u = widget.usuario;
     final texto = Theme.of(context).textTheme;
+    final store = StoreScope.of(context);
+    final noLeidas = store.noLeidas(u);
+    final errorConexion = store.errorConexion;
+    final secciones = _secciones;
 
     return Scaffold(
       appBar: AppBar(
@@ -143,9 +210,16 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         actions: [
           IconButton(
+            key: const Key('boton_notificaciones'),
             tooltip: 'Notificaciones',
-            onPressed: () => _proximamente('Notificaciones'),
-            icon: const Badge(label: Text('2'), child: Icon(Icons.notifications_outlined)),
+            onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
+              builder: (_) => NotificacionesScreen(usuario: u),
+            )),
+            icon: Badge(
+              isLabelVisible: noLeidas > 0,
+              label: Text('$noLeidas'),
+              child: const Icon(Icons.notifications_outlined),
+            ),
           ),
           IconButton(
             tooltip: 'Cerrar sesión',
@@ -155,21 +229,39 @@ class _HomeScreenState extends State<HomeScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      body: IndexedStack(
-        index: _tab,
+      body: Column(
         children: [
-          _buildMesas(texto),
-          const _Proximamente(
-            icono: Icons.receipt_long,
-            titulo: 'Mis órdenes',
-            texto: 'Aquí verás tus órdenes activas y su estado en cocina.',
+          if (errorConexion != null)
+            Container(
+              key: const Key('aviso_sin_conexion'),
+              width: double.infinity,
+              color: const Color(0xFFFFE3E3),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              child: Row(
+                children: [
+                  const Icon(Icons.cloud_off, color: Color(0xFFC92A2A), size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text('Sin conexión con el servidor: $errorConexion',
+                        style: const TextStyle(color: Color(0xFFC92A2A))),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _tab,
+              children: [
+                for (final seccion in secciones) _contenido(seccion, texto),
+              ],
+            ),
           ),
-          _buildPerfil(texto),
         ],
       ),
-      floatingActionButton: _tab == 0
+      floatingActionButton: secciones[_tab] == _Seccion.mesas && _puedeTomarOrden
           ? FloatingActionButton.extended(
-              onPressed: () => _proximamente('Nueva orden'),
+              key: const Key('boton_nueva_orden'),
+              onPressed: _nuevaOrden,
               icon: const Icon(Icons.add),
               label: const Text('Nueva orden'),
             )
@@ -177,26 +269,74 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.table_restaurant_outlined), selectedIcon: Icon(Icons.table_restaurant), label: 'Mesas'),
-          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Órdenes'),
-          NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Perfil'),
+        destinations: [
+          for (final seccion in secciones) _destino(seccion),
         ],
       ),
     );
   }
 
+  /// Pestañas según el rol: cada quien ve solo lo que necesita.
+  List<_Seccion> get _secciones {
+    switch (widget.usuario.rol) {
+      case Rol.mesero:
+        return const [_Seccion.mesas, _Seccion.ordenes, _Seccion.perfil];
+      case Rol.cocinero:
+        return const [_Seccion.cocina, _Seccion.perfil];
+      case Rol.cajero:
+        return const [_Seccion.caja, _Seccion.mesas, _Seccion.perfil];
+      case Rol.gerente:
+        return const [_Seccion.mesas, _Seccion.ordenes, _Seccion.cocina, _Seccion.caja, _Seccion.perfil];
+    }
+  }
+
+  bool get _puedeTomarOrden => widget.usuario.rol == Rol.mesero || widget.usuario.rol == Rol.gerente;
+
+  Widget _contenido(_Seccion seccion, TextTheme texto) {
+    switch (seccion) {
+      case _Seccion.mesas:
+        return _buildMesas(texto);
+      case _Seccion.ordenes:
+        return OrdenesTab(usuario: widget.usuario);
+      case _Seccion.cocina:
+        return const CocinaTab();
+      case _Seccion.caja:
+        return CajaTab(usuario: widget.usuario);
+      case _Seccion.perfil:
+        return _buildPerfil(texto);
+    }
+  }
+
+  NavigationDestination _destino(_Seccion seccion) {
+    switch (seccion) {
+      case _Seccion.mesas:
+        return const NavigationDestination(icon: Icon(Icons.table_restaurant_outlined), selectedIcon: Icon(Icons.table_restaurant), label: 'Mesas');
+      case _Seccion.ordenes:
+        return const NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Órdenes');
+      case _Seccion.cocina:
+        return const NavigationDestination(icon: Icon(Icons.soup_kitchen_outlined), selectedIcon: Icon(Icons.soup_kitchen), label: 'Cocina');
+      case _Seccion.caja:
+        return const NavigationDestination(icon: Icon(Icons.point_of_sale_outlined), selectedIcon: Icon(Icons.point_of_sale), label: 'Caja');
+      case _Seccion.perfil:
+        return const NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Perfil');
+    }
+  }
+
   Widget _buildMesas(TextTheme texto) {
+    final todas = StoreScope.of(context).mesas;
+    final mesas = _zona == null ? todas : todas.where((m) => m.zona == _zona).toList();
+    int contar(EstadoMesa estado) => todas.where((m) => m.estado == estado).length;
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 100),
       children: [
         Row(
           children: [
-            StatCard(titulo: 'Libres', valor: _contar(EstadoMesa.libre), color: AppColors.libre, icono: Icons.check_circle_outline),
+            StatCard(titulo: 'Libres', valor: contar(EstadoMesa.libre), color: AppColors.libre, icono: Icons.check_circle_outline),
             const SizedBox(width: 10),
-            StatCard(titulo: 'Ocupadas', valor: _contar(EstadoMesa.ocupada), color: AppColors.ocupada, icono: Icons.restaurant),
+            StatCard(titulo: 'Ocupadas', valor: contar(EstadoMesa.ocupada), color: AppColors.ocupada, icono: Icons.restaurant),
             const SizedBox(width: 10),
-            StatCard(titulo: 'Por cobrar', valor: _contar(EstadoMesa.porCobrar), color: AppColors.porCobrar, icono: Icons.payments_outlined),
+            StatCard(titulo: 'Por cobrar', valor: contar(EstadoMesa.porCobrar), color: AppColors.porCobrar, icono: Icons.payments_outlined),
           ],
         ),
         const SizedBox(height: 24),
@@ -211,7 +351,7 @@ class _HomeScreenState extends State<HomeScreen> {
               selected: _zona == null,
               onSelected: (_) => setState(() => _zona = null),
             ),
-            for (final z in zonas)
+            for (final z in StoreScope.of(context).zonas)
               ChoiceChip(
                 label: Text(z),
                 selected: _zona == z,
@@ -223,7 +363,7 @@ class _HomeScreenState extends State<HomeScreen> {
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          itemCount: _mesasFiltradas.length,
+          itemCount: mesas.length,
           gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
             maxCrossAxisExtent: 180,
             mainAxisSpacing: 12,
@@ -231,7 +371,7 @@ class _HomeScreenState extends State<HomeScreen> {
             childAspectRatio: 0.82,
           ),
           itemBuilder: (_, i) {
-            final mesa = _mesasFiltradas[i];
+            final mesa = mesas[i];
             return MesaCard(mesa: mesa, onTap: () => _verMesa(mesa));
           },
         ),
@@ -258,6 +398,18 @@ class _HomeScreenState extends State<HomeScreen> {
         Text('@${u.usuario} · ${u.rol.etiqueta}',
             textAlign: TextAlign.center, style: texto.bodyMedium?.copyWith(color: AppColors.muted)),
         const SizedBox(height: 32),
+        if (u.rol == Rol.gerente) ...[
+          OutlinedButton.icon(
+            key: const Key('boton_menu_admin'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const MenuAdminScreen()),
+            ),
+            icon: const Icon(Icons.restaurant_menu),
+            label: const Text('Disponibilidad del menú'),
+          ),
+          const SizedBox(height: 12),
+        ],
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
           onPressed: _cerrarSesion,
@@ -285,36 +437,6 @@ class _Dato extends StatelessWidget {
           const SizedBox(width: 10),
           Text(texto),
         ],
-      ),
-    );
-  }
-}
-
-class _Proximamente extends StatelessWidget {
-  final IconData icono;
-  final String titulo;
-  final String texto;
-
-  const _Proximamente({required this.icono, required this.titulo, required this.texto});
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icono, size: 56, color: AppColors.primary),
-            const SizedBox(height: 16),
-            Text(titulo, style: t.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
-            const SizedBox(height: 8),
-            Text(texto, textAlign: TextAlign.center, style: t.bodyMedium?.copyWith(color: AppColors.muted)),
-            const SizedBox(height: 8),
-            Text('Siguiente avance', style: t.labelMedium?.copyWith(color: AppColors.primary)),
-          ],
-        ),
       ),
     );
   }
