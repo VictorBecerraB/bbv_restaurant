@@ -8,6 +8,7 @@ import '../theme/app_theme.dart';
 import '../widgets/mesa_card.dart';
 import '../widgets/stat_card.dart';
 import 'login_screen.dart';
+import 'tomar_orden_screen.dart';
 
 /// Pantalla inicial: mapa de mesas del restaurante.
 class HomeScreen extends StatefulWidget {
@@ -32,6 +33,53 @@ class _HomeScreenState extends State<HomeScreen> {
         content: Text('$funcion: disponible en el siguiente avance'),
         behavior: SnackBarBehavior.floating,
       ));
+  }
+
+  void _tomarOrden(Mesa mesa) {
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => TomarOrdenScreen(usuario: widget.usuario, mesa: mesa),
+    ));
+  }
+
+  /// Botón "Nueva orden": elige una mesa libre y abre el menú.
+  void _nuevaOrden() {
+    final libres = StoreScope.of(context).mesas.where((m) => m.estado == EstadoMesa.libre).toList();
+    if (libres.isEmpty) {
+      _proximamente('No hay mesas libres');
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('¿Para qué mesa es la orden?',
+                style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final m in libres)
+                  ActionChip(
+                    key: Key('elegir_mesa_${m.numero}'),
+                    label: Text('Mesa ${m.numero} · ${m.zona}'),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _tomarOrden(m);
+                    },
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _cerrarSesion() async {
@@ -98,7 +146,11 @@ class _HomeScreenState extends State<HomeScreen> {
               FilledButton.icon(
                 onPressed: () {
                   Navigator.pop(ctx);
-                  _proximamente(libre ? 'Abrir mesa y tomar orden' : 'Ver orden de la mesa');
+                  if (libre) {
+                    _tomarOrden(mesa);
+                  } else {
+                    _proximamente('Ver orden de la mesa');
+                  }
                 },
                 icon: Icon(libre ? Icons.add : Icons.receipt_long),
                 label: Text(libre ? 'Abrir mesa y tomar orden' : 'Ver orden'),
@@ -165,7 +217,8 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       floatingActionButton: _tab == 0
           ? FloatingActionButton.extended(
-              onPressed: () => _proximamente('Nueva orden'),
+              key: const Key('boton_nueva_orden'),
+              onPressed: _nuevaOrden,
               icon: const Icon(Icons.add),
               label: const Text('Nueva orden'),
             )
