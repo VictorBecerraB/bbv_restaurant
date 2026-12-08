@@ -8,6 +8,9 @@ import '../theme/app_theme.dart';
 import '../widgets/mesa_card.dart';
 import '../widgets/stat_card.dart';
 import 'login_screen.dart';
+import 'notificaciones_screen.dart';
+import 'orden_detalle_screen.dart';
+import 'ordenes_tab.dart';
 import 'tomar_orden_screen.dart';
 
 /// Pantalla inicial: mapa de mesas del restaurante.
@@ -26,13 +29,10 @@ class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
   String? _zona; // null = todas
 
-  void _proximamente(String funcion) {
+  void _aviso(String mensaje) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text('$funcion: disponible en el siguiente avance'),
-        behavior: SnackBarBehavior.floating,
-      ));
+      ..showSnackBar(SnackBar(content: Text(mensaje), behavior: SnackBarBehavior.floating));
   }
 
   void _tomarOrden(Mesa mesa) {
@@ -41,11 +41,17 @@ class _HomeScreenState extends State<HomeScreen> {
     ));
   }
 
+  void _verOrden(Mesa mesa) {
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => OrdenDetalleScreen(usuario: widget.usuario, ordenId: mesa.ordenId!),
+    ));
+  }
+
   /// Botón "Nueva orden": elige una mesa libre y abre el menú.
   void _nuevaOrden() {
     final libres = StoreScope.of(context).mesas.where((m) => m.estado == EstadoMesa.libre).toList();
     if (libres.isEmpty) {
-      _proximamente('No hay mesas libres');
+      _aviso('No hay mesas libres');
       return;
     }
     showModalBottomSheet<void>(
@@ -149,7 +155,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   if (libre) {
                     _tomarOrden(mesa);
                   } else {
-                    _proximamente('Ver orden de la mesa');
+                    _verOrden(mesa);
                   }
                 },
                 icon: Icon(libre ? Icons.add : Icons.receipt_long),
@@ -166,6 +172,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final u = widget.usuario;
     final texto = Theme.of(context).textTheme;
+    final noLeidas = StoreScope.of(context).noLeidas(u);
 
     return Scaffold(
       appBar: AppBar(
@@ -191,9 +198,16 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         actions: [
           IconButton(
+            key: const Key('boton_notificaciones'),
             tooltip: 'Notificaciones',
-            onPressed: () => _proximamente('Notificaciones'),
-            icon: const Badge(label: Text('2'), child: Icon(Icons.notifications_outlined)),
+            onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
+              builder: (_) => NotificacionesScreen(usuario: u),
+            )),
+            icon: Badge(
+              isLabelVisible: noLeidas > 0,
+              label: Text('$noLeidas'),
+              child: const Icon(Icons.notifications_outlined),
+            ),
           ),
           IconButton(
             tooltip: 'Cerrar sesión',
@@ -207,11 +221,7 @@ class _HomeScreenState extends State<HomeScreen> {
         index: _tab,
         children: [
           _buildMesas(texto),
-          const _Proximamente(
-            icono: Icons.receipt_long,
-            titulo: 'Mis órdenes',
-            texto: 'Aquí verás tus órdenes activas y su estado en cocina.',
-          ),
+          OrdenesTab(usuario: u),
           _buildPerfil(texto),
         ],
       ),
@@ -338,36 +348,6 @@ class _Dato extends StatelessWidget {
           const SizedBox(width: 10),
           Text(texto),
         ],
-      ),
-    );
-  }
-}
-
-class _Proximamente extends StatelessWidget {
-  final IconData icono;
-  final String titulo;
-  final String texto;
-
-  const _Proximamente({required this.icono, required this.titulo, required this.texto});
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icono, size: 56, color: AppColors.primary),
-            const SizedBox(height: 16),
-            Text(titulo, style: t.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
-            const SizedBox(height: 8),
-            Text(texto, textAlign: TextAlign.center, style: t.bodyMedium?.copyWith(color: AppColors.muted)),
-            const SizedBox(height: 8),
-            Text('Siguiente avance', style: t.labelMedium?.copyWith(color: AppColors.primary)),
-          ],
-        ),
       ),
     );
   }

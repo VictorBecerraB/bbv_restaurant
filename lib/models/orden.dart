@@ -49,6 +49,34 @@ extension EstadoItemUI on EstadoItem {
 /// Estado de la orden (`orders.status`); `porCobrar` = el mesero pidió la cuenta.
 enum EstadoOrden { abierta, porCobrar, pagada, cancelada }
 
+extension EstadoOrdenUI on EstadoOrden {
+  String get etiqueta {
+    switch (this) {
+      case EstadoOrden.abierta:
+        return 'Abierta';
+      case EstadoOrden.porCobrar:
+        return 'Por cobrar';
+      case EstadoOrden.pagada:
+        return 'Pagada';
+      case EstadoOrden.cancelada:
+        return 'Cancelada';
+    }
+  }
+
+  Color get color {
+    switch (this) {
+      case EstadoOrden.abierta:
+        return AppColors.ocupada;
+      case EstadoOrden.porCobrar:
+        return AppColors.porCobrar;
+      case EstadoOrden.pagada:
+        return AppColors.libre;
+      case EstadoOrden.cancelada:
+        return AppColors.cancelado;
+    }
+  }
+}
+
 /// Forma de pago (`payments.method`).
 enum MetodoPago { efectivo, tarjeta, transferencia }
 
