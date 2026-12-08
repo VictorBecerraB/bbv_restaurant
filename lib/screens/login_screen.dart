@@ -180,7 +180,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     const SizedBox(height: 24),
 
-                    // Usuarios de prueba del avance 1
+                    // Usuarios de demostración
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
@@ -195,7 +195,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               style: texto.labelLarge?.copyWith(color: AppColors.dark)),
                           const SizedBox(height: 6),
                           Text(
-                            'luis / 1234 (mesero)\nana / 4321 (cajera)\nadmin / 0000 (gerente)',
+                            'luis / 1234 (mesero)\ncarlos / 1111 (cocina)\nana / 4321 (cajera)\nadmin / 0000 (gerente)',
                             style: texto.bodySmall?.copyWith(color: AppColors.muted, height: 1.5),
                           ),
                         ],

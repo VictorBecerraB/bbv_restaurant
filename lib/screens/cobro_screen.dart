@@ -114,8 +114,9 @@ class _CobroScreenState extends State<CobroScreen> {
       await showDialog<void>(context: context, builder: (_) => _TicketDialog(orden: orden));
       navegador.pop();
     } else {
-      _aviso('Pago registrado (${pesos(pago.monto)}). Faltan ${pesos(orden.saldo)}'
-          '${pago.cambio != null && pago.cambio! > 0 ? ' · Cambio ${pesos(pago.cambio!)}' : ''}');
+      final cambio = pago.cambio ?? 0;
+      final textoCambio = cambio > 0 ? ' · Cambio ${pesos(cambio)}' : '';
+      _aviso('Pago registrado (${pesos(pago.monto)}). Faltan ${pesos(orden.saldo)}$textoCambio');
     }
   }
 
