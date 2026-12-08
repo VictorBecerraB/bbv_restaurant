@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../models/mesa.dart';
 import '../models/orden.dart';
 import '../models/usuario.dart';
 import '../services/orden_store.dart';
